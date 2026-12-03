@@ -1,125 +1,16 @@
-import express from 'express';
-import bodyParser from 'body-parser';
-import fetch from 'node-fetch';
-import dotenv from 'dotenv';
+import http from 'node:http';
+import { pathToFileURL } from 'node:url';
 
-dotenv.config();
-
-const app = express();
-const PORT = process.env.PORT || 10000;
-
-// WordPress AI Engine API endpoint and bearer token
-const AI_ENDPOINT = 'https://texanwillsandtrusts.com/wp-json/mwai-ui/v1/chats/submit';
-const BEARER_TOKEN = 'TexWebhook2024';
-
-app.use(bodyParser.json());
-
-// 🔐 Webhook Verification (GET)
-app.get('/webhook', (req, res) => {
-  const VERIFY_TOKEN = 'texanverify123';
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
-
-  if (mode && token) {
-    if (mode === 'subscribe' && token === VERIFY_TOKEN) {
-      console.log('✅ Webhook verified with Meta');
-      res.status(200).send(challenge);
-    } else {
-      console.warn('❌ Webhook verification failed');
-      res.sendStatus(403);
-    }
-  } else {
-    res.sendStatus(400);
-  }
-});
-
-// 📥 Handle Incoming Messages (POST)
-app.post('/webhook', async (req, res) => {
-  const body = req.body;
-
-  if (body.object === 'page') {
-    for (const entry of body.entry) {
-      const event = entry.messaging?.[0] || entry.standby?.[0];
-      if (!event) continue;
-
-      const senderId = event.sender.id;
-      const messageText = event.message?.text;
-
-      if (messageText) {
-        console.log(`📨 Tex received: "${messageText}" from ${senderId}`);
-        await handleMessage(senderId, messageText);
-      }
-    }
-    res.status(200).send('EVENT_RECEIVED');
-  } else {
-    res.sendStatus(404);
-  }
-});
-
-// 🔁 Always use FB Page Access Token (for now)
-function getAccessToken() {
-  return process.env.FB_PAGE_ACCESS_TOKEN;
+export function containmentHandler(request, response) {
+  request.resume();
+  const health = request.url === '/health' && (request.method === 'GET' || request.method === 'HEAD');
+  response.writeHead(health ? 200 : 503, {
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store'
+  });
+  response.end(health ? 'ok\n' : '');
 }
 
-// 🤖 Send Message to AI Engine and Respond
-async function handleMessage(senderId, userMessage) {
-  try {
-    const response = await fetch(AI_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${BEARER_TOKEN}`,
-      },
-      body: JSON.stringify({
-        message: userMessage,
-        context: {},
-      }),
-    });
-
-    const data = await response.json();
-
-    if (data?.text) {
-      await sendMessage(senderId, data.text);
-    } else {
-      console.error('❌ Invalid AI response:', data);
-      await sendMessage(senderId, 'Lo siento, no entendí eso. ¿Podrías intentarlo de otra manera?');
-    }
-  } catch (error) {
-    console.error('❌ Error during AI request:', error);
-    await sendMessage(senderId, 'Oops, hubo un error al procesar tu mensaje.');
-  }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  http.createServer(containmentHandler).listen(Number(process.env.PORT || 10000));
 }
-
-// 📤 Send Reply to Messenger
-async function sendMessage(senderId, replyText) {
-  const accessToken = getAccessToken();
-  if (!accessToken) {
-    console.error('❌ Access token is missing!');
-    return;
-  }
-
-  const url = `https://graph.facebook.com/v18.0/me/messages?access_token=${accessToken}`;
-
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        recipient: { id: senderId },
-        message: { text: replyText },
-      }),
-    });
-
-    const data = await response.json();
-    if (data.error) {
-      console.error('❌ Error sending message:', data);
-    }
-  } catch (error) {
-    console.error('❌ Error posting to Graph API:', error);
-  }
-}
-
-app.listen(PORT, () => {
-  console.log(`🚀 Texan Webhook running on port ${PORT}`);
-});
