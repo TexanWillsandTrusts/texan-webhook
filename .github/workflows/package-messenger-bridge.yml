@@ -12,19 +12,19 @@ jobs:
       - name: Retrieve reviewed plugin revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: a8a7be8d54468650bf82111f86a303c52332143b
+          ref: a1e5c72d0a9b28a2a78ee28c5c2ca509d28723a4
           persist-credentials: false
       - name: Verify and stage only the plugin
         shell: bash
         run: |
           set -euo pipefail
-          echo 'f527a21758809d57d4b8fc523781e7ff14c859931f83b3c347ad546f60f7c160  wordpress/texan-messenger-bridge.php' | sha256sum -c -
+          echo '85c43be794381ac96d6b11e210de811107ad62a678ddb0d547e810d73e596d4e  wordpress/texan-messenger-bridge.php' | sha256sum -c -
           php -l wordpress/texan-messenger-bridge.php
           install -D -m 0644 wordpress/texan-messenger-bridge.php release/texan-messenger-bridge/texan-messenger-bridge.php
       - name: Upload directly installable WordPress archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: texan-messenger-bridge-1.1.0
+          name: texan-messenger-bridge-1.1.1
           path: release/
           if-no-files-found: error
           retention-days: 7
