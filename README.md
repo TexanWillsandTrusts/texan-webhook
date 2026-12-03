@@ -19,3 +19,5 @@ A confirmed duplicate is acknowledged. A pending or uncertain send returns 503 w
 ## Tests
 
 Run npm test for the local HTTP contracts and php test/bridge.php for PHP 8.4 bridge contracts. The PHP harness uses an isolated SQLite fixture and strict WordPress/AI Engine test doubles. Also rehearse the plugin on a staging WordPress installation with its actual database, without contacting real customers.
+
+The optional real-core rehearsal installs the plugin in a disposable local WordPress Playground with its SQLite database adapter. Install WordPress Playground CLI separately and run `python3 test/run-wp-rest-fixture.py /path/to/wp-playground-cli`. No real credentials, messages or AI service calls are used. The fixture validates REST registration, authorization, response metadata, one-time claiming, idempotent completion, database schema and scheduled pruning.
