@@ -16,7 +16,7 @@ const message = (mid = 'fixture-event', overrides = {}) => ({
 });
 const body = events => JSON.stringify({object: 'page', entry: [{id: settings.pageId, messaging: events}]}, null, 2);
 
-async function fixture(t, { records = new Map(), send } = {}) {
+async function fixture(t, { records = new Map(), send, loseDraftResponse = false, loseSentAcknowledgment = false, failSettlement = false } = {}) {
   const calls = [], logs = [];
   const fetchImpl = async (url, request) => {
     const data = JSON.parse(request.body);
@@ -24,10 +24,13 @@ async function fixture(t, { records = new Map(), send } = {}) {
     if (url.endsWith('/draft')) {
       if (records.has(data.digest)) return Response.json({state: records.get(data.digest)});
       records.set(data.digest, 'claimed');
+      if (loseDraftResponse) throw Error('synthetic lost draft response');
       return Response.json({state: 'drafted', reply: 'synthetic reply'});
     }
     if (url.endsWith('/finish')) {
+      if (failSettlement) throw Error('synthetic database interruption');
       if (records.get(data.digest) === 'claimed') records.set(data.digest, data.state);
+      if (data.state === 'sent' && loseSentAcknowledgment) throw Error('synthetic lost settlement response');
       return Response.json({state: records.get(data.digest)});
     }
     return send ? send() : Response.json({message_id: 'confirmed'});
@@ -124,4 +127,31 @@ test('expired, missing-shape and irrelevant events do not reach the bridge', asy
   assert.equal((await f.post(JSON.stringify({object:'page',entry:0}))).status,400);
   assert.equal((await f.post(body([message('expired',{timestamp:now-8*86400000}),message('future',{timestamp:now+86400000}),message('missing',{sender:null})]))).status,200);
   assert.deepEqual(f.calls,[]);
+});
+
+test('draft-response loss leaves a durable claim and produces no second draft or send', async t => {
+  const records = new Map(), f = await fixture(t, {records, loseDraftResponse: true});
+  const bytes = body([message()]);
+  assert.equal((await f.post(bytes)).status, 503);
+  const restarted = await fixture(t, {records});
+  assert.equal((await restarted.post(bytes)).status, 503);
+  assert.deepEqual([...records.values()], ['claimed']);
+  assert.equal([...f.calls, ...restarted.calls].filter(x => x.url.includes('graph.facebook.com')).length, 0);
+});
+
+test('lost settlement acknowledgment never reverses a confirmed send', async t => {
+  const f = await fixture(t, {loseSentAcknowledgment: true}), bytes = body([message()]);
+  assert.equal((await f.post(bytes)).status, 503);
+  assert.equal((await f.post(bytes)).status, 200);
+  assert.deepEqual([...f.records.values()], ['sent']);
+  assert.equal(f.calls.filter(x => x.url.includes('graph.facebook.com')).length, 1);
+});
+
+test('complete settlement outage after a successful provider send holds the claim on next delivery', async t => {
+  const records = new Map(), f = await fixture(t, {records, failSettlement: true}), bytes = body([message()]);
+  assert.equal((await f.post(bytes)).status, 503);
+  const restarted = await fixture(t, {records});
+  assert.equal((await restarted.post(bytes)).status, 503);
+  assert.deepEqual([...records.values()], ['claimed']);
+  assert.equal([...f.calls, ...restarted.calls].filter(x => x.url.includes('graph.facebook.com')).length, 1);
 });
