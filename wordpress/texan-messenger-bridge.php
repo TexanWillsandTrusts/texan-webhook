@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Texan Messenger Bridge
  * Description: A fixed-bot, receipt-backed Messenger drafting service.
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 defined('ABSPATH') || exit;
 
@@ -66,14 +66,31 @@ function twt_msg_read_state($digest) {
     return $wpdb->get_var($wpdb->prepare("SELECT state FROM {$table} WHERE digest = %s", $digest));
 }
 
+// Tex AI is the site's verified AI Engine bot. No request or runtime setting may select another.
+function twt_msg_bot_ready() {
+    $bots = get_option('mwai_chatbots', []);
+    if (!is_array($bots)) return false;
+    $matches = array_filter($bots, static function ($bot) {
+        return is_array($bot) && ($bot['botId'] ?? null) === 'default';
+    });
+    if (count($matches) !== 1) return false;
+    $bot = reset($matches);
+    $approved_embeddings = defined('TWT_MESSENGER_APPROVED_EMBEDDINGS_ENV')
+        ? TWT_MESSENGER_APPROVED_EMBEDDINGS_ENV : '';
+    return is_string($approved_embeddings)
+        && ($bot['mode'] ?? null) === 'chat'
+        && empty($bot['contentAware'])
+        && empty($bot['functions']) && empty($bot['mcpServers'])
+        && ($bot['embeddingsEnvId'] ?? '') === $approved_embeddings;
+}
+
 function twt_msg_draft($request) {
     global $wpdb, $mwai;
     $body = twt_msg_input($request, 'message');
     if (!$body || !trim($body['message']) || strlen($body['message']) > 8000) {
         return twt_msg_bad_request();
     }
-    if (!defined('TWT_MESSENGER_BOT_ID') || !is_string(TWT_MESSENGER_BOT_ID) || !TWT_MESSENGER_BOT_ID ||
-        !is_object($mwai) || !is_callable([$mwai, 'simpleChatbotQuery'])) {
+    if (!twt_msg_bot_ready() || !is_object($mwai) || !is_callable([$mwai, 'simpleChatbotQuery'])) {
         return twt_msg_unavailable();
     }
     $table = twt_msg_table();
@@ -87,7 +104,7 @@ function twt_msg_draft($request) {
     }
     try {
         // Caller cannot select the bot, model, tools, identity or conversation.
-        $reply = $mwai->simpleChatbotQuery(TWT_MESSENGER_BOT_ID, $body['message'], [], true);
+        $reply = $mwai->simpleChatbotQuery('default', $body['message'], [], true);
         if (!is_string($reply) || !trim($reply)) return twt_msg_unavailable();
         return ['state' => 'drafted', 'reply' => $reply];
     } catch (Throwable $error) {
@@ -120,3 +137,26 @@ add_action('rest_api_init', static function () {
         ]);
     }
 });
+
+
+// An authorized operator may confirm an observed send. No network route can clear a hold or retry.
+function twt_msg_confirm_observed_send($digest) {
+    global $wpdb;
+    if (!is_string($digest) || !preg_match('/^[a-f0-9]{64}$/D', $digest)) return false;
+    $table = twt_msg_table();
+    $updated = $wpdb->query($wpdb->prepare(
+        "UPDATE {$table} SET state = 'sent' WHERE digest = %s AND state IN ('claimed', 'unconfirmed')",
+        $digest
+    ));
+    return $updated === 1 || ($updated === 0 && twt_msg_read_state($digest) === 'sent');
+}
+
+if (defined('WP_CLI') && WP_CLI) {
+    WP_CLI::add_command('twt-messenger confirm-send', static function ($args, $options) {
+        if (count($args) !== 1 || !isset($options['observed-in-meta'])) {
+            WP_CLI::error('Supply one receipt digest and --observed-in-meta only after independently confirming delivery.');
+        }
+        if (!twt_msg_confirm_observed_send($args[0])) WP_CLI::error('No matching eligible receipt.');
+        WP_CLI::success('Delivery confirmed. No message sent.');
+    });
+}

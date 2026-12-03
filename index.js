@@ -8,7 +8,7 @@ export function buildHandler(env, log = console.info) {
   if (env.MESSENGER_PROCESSING_ENABLED !== 'true') return containmentHandler;
   try {
     const settings = readSettings(env);
-    const handleMessenger = makeHandler(settings, wordpressBridge(settings.bridgeToken), { log });
+    const handleMessenger = makeHandler(settings, wordpressBridge(settings), { log });
     return (request, response) => {
       if (request.url === '/health') return containmentHandler(request, response);
       return handleMessenger(request, response);

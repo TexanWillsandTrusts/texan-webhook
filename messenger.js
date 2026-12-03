@@ -1,6 +1,8 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-const bridgeEndpoint = 'https://texanwillsandtrusts.com/wp-json/twt-messenger/v1';
+const productionOrigin = 'https://texanwillsandtrusts.com';
+// Independently verified origin of the dedicated Pressable staging site.
+const stagingOriginHash = '44897689c0a1b16a6fa42f6d5cd18b9459ee016e73cf0a1c258d96b7b975df4e';
 const maxBodyBytes = 1024 * 1024;
 const retentionMs = 7 * 24 * 60 * 60 * 1000;
 const requiredSettings = ['META_APP_SECRET', 'META_VERIFY_TOKEN', 'META_PAGE_ID', 'WP_MESSENGER_SERVICE_TOKEN', 'FB_PAGE_ACCESS_TOKEN'];
@@ -11,13 +13,28 @@ export function readSettings(env) {
   if (!/^[0-9]{5,30}$/.test(env.META_PAGE_ID) || env.WP_MESSENGER_SERVICE_TOKEN.length < 43) {
     throw new Error('Invalid Messenger settings.');
   }
-  return { appSecret: env.META_APP_SECRET, verifyToken: env.META_VERIFY_TOKEN,
+  if (env.META_VERIFY_TOKEN.length < 43) throw new Error('Invalid verification token.');
+  let origin;
+  if (env.MESSENGER_BRIDGE_LANE === 'production') {
+    origin = productionOrigin;
+  } else if (env.MESSENGER_BRIDGE_LANE === 'staging') {
+    origin = env.WP_MESSENGER_STAGING_ORIGIN || '';
+    if (createHash('sha256').update(origin).digest('hex') !== stagingOriginHash ||
+        !/^[0-9]{5,30}$/.test(env.META_TEST_SENDER_ID || '')) {
+      throw new Error('Invalid staging settings.');
+    }
+  } else {
+    throw new Error('Invalid deployment lane.');
+  }
+  return { bridgeEndpoint: origin + '/wp-json/twt-messenger/v1',
+    testSenderId: env.MESSENGER_BRIDGE_LANE === 'staging' ? env.META_TEST_SENDER_ID : null,
+    appSecret: env.META_APP_SECRET, verifyToken: env.META_VERIFY_TOKEN,
     pageId: env.META_PAGE_ID, bridgeToken: env.WP_MESSENGER_SERVICE_TOKEN, pageToken: env.FB_PAGE_ACCESS_TOKEN };
 }
 
-export function wordpressBridge(token, fetchImpl = fetch) {
+export function wordpressBridge(settings, fetchImpl = fetch) {
   async function call(route, body) {
-    const response = await postJson(fetchImpl, bridgeEndpoint + '/' + route, token, body);
+    const response = await postJson(fetchImpl, settings.bridgeEndpoint + '/' + route, settings.bridgeToken, body);
     if (!response.ok) throw new Error('Bridge unavailable.');
     return response.json();
   }
@@ -73,6 +90,7 @@ export function makeHandler(settings, bridge, { fetchImpl = fetch, log = console
     if (!event?.message?.text || event.message.is_echo) return true;
     const { mid, text } = event.message;
     const sender = event.sender?.id;
+    if (settings.testSenderId && sender !== settings.testSenderId) return true;
     if (typeof mid !== 'string' || !mid || typeof text !== 'string' || typeof sender !== 'string' || !sender) {
       log('messenger_event_missing_fields');
       return true;

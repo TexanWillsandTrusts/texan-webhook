@@ -56,7 +56,16 @@ $req = new FixtureRequest();
 check(!twt_msg_authorize($req), 'Disabled by default');
 define('TWT_MESSENGER_ENABLED', true);
 define('TWT_MESSENGER_SERVICE_TOKEN', str_repeat('s',45));
-define('TWT_MESSENGER_BOT_ID', 'synthetic-no-tools-bot');
+$bot = ['botId'=>'default', 'mode'=>'chat', 'contentAware'=>false, 'functions'=>[], 'mcpServers'=>[], 'embeddingsEnvId'=>''];
+$bots = [$bot];
+function get_option($key, $fallback) { return $key === 'mwai_chatbots' ? $GLOBALS['bots'] : $fallback; }
+foreach ([[], [$bot, $bot], [array_merge($bot,['botId'=>'other'])], [array_merge($bot,['mode'=>'assistant'])],
+          [array_merge($bot,['contentAware'=>true])], [array_merge($bot,['functions'=>['private']])],
+          [array_merge($bot,['mcpServers'=>['unreviewed']])], [array_merge($bot,['embeddingsEnvId'=>'unreviewed'])]] as $unsafe) {
+    $bots = $unsafe;
+    check(!twt_msg_bot_ready(), 'Unreviewed or missing bot configuration fails closed.');
+}
+$bots = [$bot];
 check(!twt_msg_authorize($req), 'Missing credential');
 $req->authorization = 'Bearer ' . str_repeat('x',45);
 check(!twt_msg_authorize($req), 'Wrong scoped credential');
@@ -72,7 +81,7 @@ try {
     $mwai = new class {
         public $calls = 0; public $fail = false;
         public function simpleChatbotQuery($bot,$message,$params,$onlyReply) {
-            check($bot === TWT_MESSENGER_BOT_ID && $params === [] && $onlyReply === true, 'Use only preconfigured bot');
+            check($bot === 'default' && $params === [] && $onlyReply === true, 'Use only preconfigured bot');
             $this->calls++;
             if ($this->fail) throw new RuntimeException('sensitive synthetic string');
             return 'synthetic reply';
@@ -97,8 +106,13 @@ try {
     $err=twt_msg_draft($req);
     check($err->data['status']===503 && !str_contains($err->message,'sensitive'), 'Unknown draft error sanitized');
     check(twt_msg_draft($req)['state']==='claimed' && $mwai->calls===2, 'Unknown model invocation never repeated');
+    $uncertain = $req->data['digest'];
+    check(twt_msg_finish(new FixtureRequest(['digest'=>$uncertain,'state'=>'unconfirmed']))['state']==='unconfirmed','uncertain persists');
+    check(!twt_msg_confirm_observed_send('bad') && !twt_msg_confirm_observed_send(hash('sha256','unseen')), 'invalid or missing receipt rejected');
+    check(twt_msg_confirm_observed_send($uncertain) && twt_msg_confirm_observed_send($uncertain), 'confirmed settlement is idempotent');
+    check(twt_msg_draft($req)['state']==='sent' && $mwai->calls===2,'reconciliation after observed delivery does not resend');
     $wpdb->ageRecord($digest,9);
     $hooks['twt_messenger_prune']();
-    check(twt_msg_read_state($digest) === false && twt_msg_read_state($req->data['digest']) === 'claimed','Only aged receipts cleaned');
+    check(twt_msg_read_state($digest) === false && twt_msg_read_state($req->data['digest']) === 'sent','Only aged receipts cleaned');
     echo "Passed $checks WordPress bridge assertions.\n";
 } finally { unlink($fixture); }

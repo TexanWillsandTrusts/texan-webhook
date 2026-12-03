@@ -6,7 +6,7 @@ import { buildHandler, containmentHandler } from '../index.js';
 import { makeHandler, readSettings, wordpressBridge } from '../messenger.js';
 
 const now = Date.UTC(2026, 11, 3, 17);
-const env = { META_APP_SECRET: 'fixture-signing', META_VERIFY_TOKEN: 'fixture-check', META_PAGE_ID: '12345',
+const env = { META_APP_SECRET: 'fixture-signing', META_VERIFY_TOKEN: 'v'.repeat(45), MESSENGER_BRIDGE_LANE: 'production', META_PAGE_ID: '12345',
   WP_MESSENGER_SERVICE_TOKEN: 's'.repeat(45), FB_PAGE_ACCESS_TOKEN: 'fixture-page' };
 const settings = readSettings(env);
 const sign = bytes => 'sha256=' + createHmac('sha256', settings.appSecret).update(bytes).digest('hex');
@@ -16,7 +16,7 @@ const message = (mid = 'fixture-event', overrides = {}) => ({
 });
 const body = events => JSON.stringify({object: 'page', entry: [{id: settings.pageId, messaging: events}]}, null, 2);
 
-async function fixture(t, { records = new Map(), send, loseDraftResponse = false, loseSentAcknowledgment = false, failSettlement = false } = {}) {
+async function fixture(t, { boundSettings = settings, records = new Map(), send, loseDraftResponse = false, loseSentAcknowledgment = false, failSettlement = false } = {}) {
   const calls = [], logs = [];
   const fetchImpl = async (url, request) => {
     const data = JSON.parse(request.body);
@@ -35,8 +35,8 @@ async function fixture(t, { records = new Map(), send, loseDraftResponse = false
     }
     return send ? send() : Response.json({message_id: 'confirmed'});
   };
-  const bridge = wordpressBridge(settings.bridgeToken, fetchImpl);
-  const server = createServer(makeHandler(settings, bridge, {fetchImpl, log: line => logs.push(line), clock: () => now}));
+  const bridge = wordpressBridge(boundSettings, fetchImpl);
+  const server = createServer(makeHandler(boundSettings, bridge, {fetchImpl, log: line => logs.push(line), clock: () => now}));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port + '/webhook';
@@ -154,4 +154,30 @@ test('complete settlement outage after a successful provider send holds the clai
   assert.equal((await restarted.post(bytes)).status, 503);
   assert.deepEqual([...records.values()], ['claimed']);
   assert.equal([...f.calls, ...restarted.calls].filter(x => x.url.includes('graph.facebook.com')).length, 1);
+});
+
+test('activation requires an explicit lane and a fresh-length setup value', () => {
+  for (const lane of [undefined, '', 'pr-preview']) {
+    assert.throws(() => readSettings({...env, MESSENGER_BRIDGE_LANE: lane}));
+  }
+  assert.throws(() => readSettings({...env, META_VERIFY_TOKEN: 'short'}));
+  for (const origin of ['', 'https://texanwillsandtrusts.com', 'https://other.mystagingwebsite.com']) {
+    assert.throws(() => readSettings({...env, MESSENGER_BRIDGE_LANE: 'staging', WP_MESSENGER_STAGING_ORIGIN: origin, META_TEST_SENDER_ID: '123456'}));
+  }
+});
+
+// The hosted staging origin is supplied privately by the release operator.
+// These tests call only loopback and a simulated transport.
+test('staging binds the verified origin, controlled sender and Page', {skip: !process.env.FIXTURE_STAGING_ORIGIN}, async t => {
+  const stagingEnv = {...env, MESSENGER_BRIDGE_LANE: 'staging', WP_MESSENGER_STAGING_ORIGIN: process.env.FIXTURE_STAGING_ORIGIN};
+  assert.throws(() => readSettings(stagingEnv));
+  const boundSettings = readSettings({...stagingEnv, META_TEST_SENDER_ID: '234567'});
+  const f = await fixture(t, {boundSettings});
+  assert.equal((await f.post(body([message('not-the-controlled-sender')]))).status, 200);
+  assert.deepEqual(f.calls, []);
+  assert.equal((await f.post(body([message('controlled', {sender:{id:'234567'}})]))).status, 200);
+  assert.equal(f.calls.length, 3);
+  for (const call of [f.calls[0], f.calls[2]]) {
+    assert.equal(new URL(call.url).origin, process.env.FIXTURE_STAGING_ORIGIN);
+  }
 });

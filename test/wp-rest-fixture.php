@@ -5,12 +5,12 @@ if (home_url() !== 'https://wp-fixture.invalid' || wp_get_environment_type() ===
     throw new RuntimeException('This test requires the isolated Playground fixture.');
 }
 define('TWT_MESSENGER_ENABLED', true);
-define('TWT_MESSENGER_BOT_ID', 'fixture-only');
+update_option('mwai_chatbots', [['botId'=>'default','mode'=>'chat','functions'=>[], 'mcpServers'=>[], 'contentAware'=>false, 'embeddingsEnvId'=>'']]);
 define('TWT_MESSENGER_SERVICE_TOKEN',str_repeat('q',45));
 $mwai = new class {
  public $calls=0;
  function simpleChatbotQuery($bot,$msg,$params,$onlyReply) {
-  if ($bot!=='fixture-only'||$params!==[]||$onlyReply!==true) throw new Exception('scope binding');
+  if ($bot!=='default'||$params!==[]||$onlyReply!==true) throw new Exception('scope binding');
   ++$this->calls; return 'synthetic reply';
  }
 };
