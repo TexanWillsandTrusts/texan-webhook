@@ -5,6 +5,8 @@ function register_activation_hook($p, $cb) {}
 function register_deactivation_hook($p, $cb) {}
 function add_action($name, $cb) { $GLOBALS['hooks'][$name] = $cb; }
 function register_rest_route($ns,$name,$route) { $GLOBALS['routes'][$ns . $name] = $route; }
+function home_url() { return $GLOBALS['fixture_origin'] ?? 'https://wp-fixture.invalid'; }
+function untrailingslashit($value) { return rtrim($value, '/'); }
 function is_ssl() { return $GLOBALS['https'] ?? true; }
 class WP_Error { public function __construct(public $code, public $message, public $data) {} }
 function is_wp_error($value) { return $value instanceof WP_Error; }
@@ -16,7 +18,11 @@ class FixtureResponse {
 function rest_ensure_response($v) { return new FixtureResponse($v); }
 class FixtureRequest {
     public function __construct(public $data = [], public $authorization = '') {}
-    function get_header($name) { return $name === 'authorization' ? $this->authorization : ''; }
+    public $serviceHeader = '';
+    function get_header($name) {
+        if ($name === 'x-texan-messenger-authorization') return $this->serviceHeader;
+        return $name === 'authorization' ? $this->authorization : '';
+    }
     function get_json_params() { return $this->data; }
 }
 class FixtureDatabase {
@@ -74,6 +80,18 @@ check(twt_msg_authorize($req), 'Correct dedicated credential');
 $https = false;
 check(!twt_msg_authorize($req), 'Cleartext refused');
 $https = true;
+$req->serviceHeader = 'Bearer ' . TWT_MESSENGER_SERVICE_TOKEN;
+$req->authorization = 'Basic synthetic';
+check(!twt_msg_authorize($req), 'Production refuses the staging service header');
+if ($test_origin = getenv('FIXTURE_STAGING_ORIGIN')) {
+    $fixture_origin = $test_origin;
+    check(twt_msg_authorize($req), 'Staging uses scoped header behind outer Basic');
+    $req->serviceHeader = 'Bearer wrong';
+    check(!twt_msg_authorize($req), 'Outer Basic cannot authorize the service');
+    $req->authorization = 'Bearer ' . TWT_MESSENGER_SERVICE_TOKEN;
+    check(!twt_msg_authorize($req), 'Staging rejects a production-shaped header');
+    unset($fixture_origin);
+}
 
 $fixture = tempnam(sys_get_temp_dir(),'msg-claims-');
 try {

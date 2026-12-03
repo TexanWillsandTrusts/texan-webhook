@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Texan Messenger Bridge
  * Description: A fixed-bot, receipt-backed Messenger drafting service.
- * Version: 1.1.0
+ * Version: 1.1.1
  */
 defined('ABSPATH') || exit;
 
@@ -42,7 +42,12 @@ function twt_msg_authorize($request) {
         strlen(TWT_MESSENGER_SERVICE_TOKEN) < 43) {
         return false;
     }
-    return hash_equals('Bearer ' . TWT_MESSENGER_SERVICE_TOKEN, (string) $request->get_header('authorization'));
+    // The verified staging site's outer HTTP Basic gate uses Authorization.
+    // A per-request Host header cannot select this path. Use the site's canonical home setting.
+    $site_origin = untrailingslashit(home_url());
+    $is_staging = hash('sha256', $site_origin) === '44897689c0a1b16a6fa42f6d5cd18b9459ee016e73cf0a1c258d96b7b975df4e';
+    $header = $is_staging ? 'x-texan-messenger-authorization' : 'authorization';
+    return hash_equals('Bearer ' . TWT_MESSENGER_SERVICE_TOKEN, (string) $request->get_header($header));
 }
 
 function twt_msg_bad_request() {

@@ -171,7 +171,11 @@ test('activation requires an explicit lane and a fresh-length setup value', () =
 test('staging binds the verified origin, controlled sender and Page', {skip: !process.env.FIXTURE_STAGING_ORIGIN}, async t => {
   const stagingEnv = {...env, MESSENGER_BRIDGE_LANE: 'staging', WP_MESSENGER_STAGING_ORIGIN: process.env.FIXTURE_STAGING_ORIGIN};
   assert.throws(() => readSettings(stagingEnv));
-  const boundSettings = readSettings({...stagingEnv, META_TEST_SENDER_ID: '234567'});
+  const stagingSenderEnv = {...stagingEnv, META_TEST_SENDER_ID: '234567'};
+  assert.throws(() => readSettings(stagingSenderEnv));
+  const authEnv = {...stagingSenderEnv, WP_MESSENGER_STAGING_HTTP_USER: 'stage', WP_MESSENGER_STAGING_HTTP_PASSWORD: 'fixture'};
+  assert.throws(() => readSettings({...authEnv, WP_MESSENGER_STAGING_HTTP_USER: 'bad:user'}));
+  const boundSettings = readSettings(authEnv);
   const f = await fixture(t, {boundSettings});
   assert.equal((await f.post(body([message('not-the-controlled-sender')]))).status, 200);
   assert.deepEqual(f.calls, []);
@@ -179,5 +183,10 @@ test('staging binds the verified origin, controlled sender and Page', {skip: !pr
   assert.equal(f.calls.length, 3);
   for (const call of [f.calls[0], f.calls[2]]) {
     assert.equal(new URL(call.url).origin, process.env.FIXTURE_STAGING_ORIGIN);
+    assert.equal(call.headers.authorization, 'Basic ' + Buffer.from('stage:fixture').toString('base64'));
+    assert.equal(call.headers['x-texan-messenger-authorization'], 'Bearer ' + boundSettings.bridgeToken);
+    assert.equal(call.redirect, 'error');
   }
+  assert.equal(f.calls[1].headers.authorization, 'Bearer ' + boundSettings.pageToken);
+  assert.equal(f.calls[1].headers['x-texan-messenger-authorization'], undefined);
 });

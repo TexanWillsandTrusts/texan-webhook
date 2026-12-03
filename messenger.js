@@ -15,6 +15,7 @@ export function readSettings(env) {
   }
   if (env.META_VERIFY_TOKEN.length < 43) throw new Error('Invalid verification token.');
   let origin;
+  let stagingHttpAuth = null;
   if (env.MESSENGER_BRIDGE_LANE === 'production') {
     origin = productionOrigin;
   } else if (env.MESSENGER_BRIDGE_LANE === 'staging') {
@@ -23,10 +24,17 @@ export function readSettings(env) {
         !/^[0-9]{5,30}$/.test(env.META_TEST_SENDER_ID || '')) {
       throw new Error('Invalid staging settings.');
     }
+    const user = env.WP_MESSENGER_STAGING_HTTP_USER;
+    const password = env.WP_MESSENGER_STAGING_HTTP_PASSWORD;
+    if (typeof user !== 'string' || !user.length || /[:\r\n]/.test(user) ||
+        typeof password !== 'string' || !password.length || /[\r\n]/.test(password)) {
+      throw new Error('Missing or invalid staging HTTP credentials.');
+    }
+    stagingHttpAuth = 'Basic ' + Buffer.from(user + ':' + password, 'utf8').toString('base64');
   } else {
     throw new Error('Invalid deployment lane.');
   }
-  return { bridgeEndpoint: origin + '/wp-json/twt-messenger/v1',
+  return { stagingHttpAuth, bridgeEndpoint: origin + '/wp-json/twt-messenger/v1',
     testSenderId: env.MESSENGER_BRIDGE_LANE === 'staging' ? env.META_TEST_SENDER_ID : null,
     appSecret: env.META_APP_SECRET, verifyToken: env.META_VERIFY_TOKEN,
     pageId: env.META_PAGE_ID, bridgeToken: env.WP_MESSENGER_SERVICE_TOKEN, pageToken: env.FB_PAGE_ACCESS_TOKEN };
@@ -34,7 +42,10 @@ export function readSettings(env) {
 
 export function wordpressBridge(settings, fetchImpl = fetch) {
   async function call(route, body) {
-    const response = await postJson(fetchImpl, settings.bridgeEndpoint + '/' + route, settings.bridgeToken, body);
+    const auth = settings.stagingHttpAuth
+      ? {authorization: settings.stagingHttpAuth, 'x-texan-messenger-authorization': 'Bearer ' + settings.bridgeToken}
+      : {authorization: 'Bearer ' + settings.bridgeToken};
+    const response = await postJson(fetchImpl, settings.bridgeEndpoint + '/' + route, auth, body);
     if (!response.ok) throw new Error('Bridge unavailable.');
     return response.json();
   }
@@ -77,10 +88,10 @@ function respond(response, status, text = '') {
   response.end(text);
 }
 
-async function postJson(fetchImpl, url, token, body) {
+async function postJson(fetchImpl, url, authentication, body) {
   return fetchImpl(url, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+    headers: { 'content-type': 'application/json', ...authentication },
     body: JSON.stringify(body)
   });
 }
@@ -108,7 +119,7 @@ export function makeHandler(settings, bridge, { fetchImpl = fetch, log = console
     const messengerEndpoint = 'https://graph.facebook.com/v25.0/' + settings.pageId + '/messages';
     const reply = prepared.reply;
     try {
-      const result = await postJson(fetchImpl, messengerEndpoint, settings.pageToken,
+      const result = await postJson(fetchImpl, messengerEndpoint, {authorization: 'Bearer ' + settings.pageToken},
         { recipient: { id: sender }, message: { text: reply } });
       const data = result.ok ? await result.json() : null;
       if (!data?.message_id) throw new Error('delivery unconfirmed');
