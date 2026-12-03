@@ -1,0 +1,30 @@
+name: Package reviewed staging Messenger bridge
+on:
+  push:
+    branches: [qa/package-messenger-bridge-20261203]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retrieve reviewed plugin revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a8a7be8d54468650bf82111f86a303c52332143b
+          persist-credentials: false
+      - name: Verify and stage only the plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'f527a21758809d57d4b8fc523781e7ff14c859931f83b3c347ad546f60f7c160  wordpress/texan-messenger-bridge.php' | sha256sum -c -
+          php -l wordpress/texan-messenger-bridge.php
+          install -D -m 0644 wordpress/texan-messenger-bridge.php release/texan-messenger-bridge/texan-messenger-bridge.php
+      - name: Upload directly installable WordPress archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: texan-messenger-bridge-1.1.0
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
